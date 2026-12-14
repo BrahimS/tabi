@@ -1,3 +1,4 @@
+import { AvatarConversation } from '@/components/AvatarConversation';
 import { DialogueHub } from '@/components/DialogueHub';
 import { getDialogueStates } from '@/lib/data';
 
@@ -8,14 +9,22 @@ export default function DialoguesPage() {
   return (
     <div>
       <header className="mx-auto max-w-2xl">
-        <h1 className="text-3xl font-extrabold tracking-tight">Scenario dialogues</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight">Talk in Japanese</h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Scripted conversations for the moments you&apos;ll actually face — pick your replies,
-          learn from the corrections.
+          Practice aloud with Aoi, then use scripted scenes for the moments you&apos;ll actually face.
         </p>
       </header>
       <div className="mt-8">
-        <DialogueHub states={states} />
+        <AvatarConversation />
+      </div>
+      <div className="mt-10">
+        <h2 className="text-xl font-extrabold">Scripted scenario dialogues</h2>
+        <p className="mt-1 text-sm text-ink-soft">
+          Pick your replies and learn from the corrections.
+        </p>
+        <div className="mt-4">
+          <DialogueHub states={states} />
+        </div>
       </div>
     </div>
   );
