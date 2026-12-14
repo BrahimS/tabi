@@ -40,3 +40,49 @@
     @apply inline-flex items-center rounded-full border border-line bg-cream px-2.5 py-0.5 text-xs font-semibold text-ink-soft;
   }
 }
+
+@keyframes aoi-speaking {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.018); }
+}
+
+@keyframes aoi-wave {
+  0%, 100% { transform: scaleY(0.45); opacity: 0.7; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+
+@keyframes aoi-mouth-inner {
+  0%, 100% { transform: scaleY(0.18); opacity: 0.45; }
+  42% { transform: scaleY(1); opacity: 1; }
+  68% { transform: scaleY(0.58); opacity: 0.9; }
+}
+
+@keyframes aoi-lower-lip {
+  0%, 100% { transform: translateY(0) scaleY(0.9); }
+  42% { transform: translateY(5px) scaleY(1.08); }
+  68% { transform: translateY(2px) scaleY(1); }
+}
+
+.aoi-mouth-inner,
+.aoi-lower-lip {
+  transform-box: fill-box;
+  transform-origin: center 30%;
+}
+
+.aoi-mouth-inner {
+  animation: aoi-mouth-inner 0.34s ease-in-out infinite;
+}
+
+.aoi-lower-lip {
+  animation: aoi-lower-lip 0.34s ease-in-out infinite;
+}
+
+.aoi-speaking {
+  animation: aoi-speaking 0.85s ease-in-out infinite;
+}
+
+.aoi-wave {
+  animation: aoi-wave 0.65s ease-in-out infinite;
+  transform-origin: center;
+}

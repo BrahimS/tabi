@@ -4,6 +4,8 @@ let primed = false;
 // Chrome can garbage-collect an in-flight utterance; keep a live reference.
 let liveUtterance: SpeechSynthesisUtterance | null = null;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let naturalSpeechGeneration = 0;
+const intentionallyStopped = new Set<SpeechSynthesisUtterance>();
 
 export function primeSpeech() {
   if (typeof window === 'undefined' || primed) return;
@@ -20,35 +22,120 @@ export function primeSpeech() {
   }
 }
 
-export function speakJapanese(text: string, rate = 0.85) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+function preferredJapaneseVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | null {
+  const voices = synth.getVoices().filter((v) =>
+    v.lang.toLowerCase().replace('_', '-').startsWith('ja'),
+  );
+  let best: { voice: SpeechSynthesisVoice; score: number } | null = null;
+  for (const voice of voices) {
+    const label = `${voice.name} ${voice.voiceURI}`.toLowerCase();
+    let score = 0;
+    if (label.includes('aoi')) score += 100;
+    if (label.includes('nanami') || label.includes('haruka') || label.includes('ayumi')) score += 80;
+    if (label.includes('kyoko') || label.includes('siri')) score += 55;
+    if (label.includes('natural') || label.includes('neural')) score += 25;
+    if (label.includes('google')) score += 10;
+    if (score > 0 && (!best || score > best.score)) best = { voice, score };
+  }
+  return best?.voice ?? null;
+}
+
+function speakOnce(
+  text: string,
+  rate: number,
+  onDone: (() => void) | undefined,
+  retried: boolean,
+) {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+    onDone?.();
+    return;
+  }
   const synth = window.speechSynthesis;
   // cancel() immediately before speak() can drop the new utterance in Chrome —
   // only cancel when something is actually queued or playing.
-  if (synth.speaking || synth.pending || synth.paused) synth.cancel();
+  if (synth.speaking || synth.pending || synth.paused) {
+    if (liveUtterance) intentionallyStopped.add(liveUtterance);
+    synth.cancel();
+  }
 
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'ja-JP';
   u.rate = rate;
-  u.pitch = 1;
-  // Deliberately no explicit u.voice — Chrome picks a working ja-JP voice
-  // itself; forcing a specific system voice can silently drop the utterance.
+  u.pitch = 1.02;
+  // Prefer a natural Japanese voice when the browser exposes one. If that
+  // voice is dropped by Chrome, the retry falls back to the default voice.
+  const voice = retried ? null : preferredJapaneseVoice(synth);
+  if (voice) u.voice = voice;
   liveUtterance = u;
 
-  let retried = false;
-  u.onend = () => {
+  let finished = false;
+  let guard: ReturnType<typeof setTimeout> | null = null;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    intentionallyStopped.delete(u);
+    if (guard) clearTimeout(guard);
     if (liveUtterance === u) liveUtterance = null;
+    onDone?.();
   };
+  guard = setTimeout(finish, Math.max(5000, text.length * 260 + 1500));
+
+  u.onend = finish;
   u.onerror = (e) => {
-    if (liveUtterance === u) liveUtterance = null;
+    // An intentional cancel is not a failure and must not restart speech.
+    if (intentionallyStopped.has(u)) {
+      finish();
+      return;
+    }
     // 'interrupted'/'audio-busy' means Chrome dropped it — retry once cleanly.
     if (!retried && (e.error === 'interrupted' || e.error === 'audio-busy')) {
-      retried = true;
+      finished = true;
+      if (guard) clearTimeout(guard);
+      if (liveUtterance === u) liveUtterance = null;
       if (retryTimer) clearTimeout(retryTimer);
-      retryTimer = setTimeout(() => speakJapanese(text, rate), 250);
+      retryTimer = setTimeout(() => speakOnce(text, rate, onDone, true), 250);
+      return;
     }
+    finish();
   };
   synth.speak(u);
   // Chrome/macOS auto-pauses the synth after ~15s idle — nudge it awake.
   if (synth.paused) synth.resume();
+}
+
+export function speakJapanese(text: string, rate = 0.85) {
+  speakOnce(text, rate, undefined, false);
+}
+
+export function speakJapaneseAsync(text: string, rate = 0.85): Promise<void> {
+  return new Promise((resolve) => speakOnce(text, rate, resolve, false));
+}
+
+export function naturalSpeechChunks(text: string): string[] {
+  return (text.replace(/\s+/g, ' ').trim().match(/[^。！？!?]+[。！？!?]?/g) ?? [text])
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+function pause(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+/** Speak longer replies sentence-by-sentence, with short conversational pauses. */
+export async function speakJapaneseNaturally(text: string, rate = 0.97) {
+  const chunks = naturalSpeechChunks(text);
+  const generation = ++naturalSpeechGeneration;
+  for (let index = 0; index < chunks.length; index += 1) {
+    if (generation !== naturalSpeechGeneration) return;
+    await speakJapaneseAsync(chunks[index], rate);
+    if (generation !== naturalSpeechGeneration) return;
+    if (index < chunks.length - 1) await pause(180);
+  }
+}
+
+export function stopSpeaking() {
+  naturalSpeechGeneration += 1;
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (liveUtterance) intentionallyStopped.add(liveUtterance);
+  window.speechSynthesis.cancel();
 }
