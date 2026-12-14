@@ -16,7 +16,7 @@ export default function LearnPage() {
       <div>
         <h1 className="text-3xl font-extrabold tracking-tight">Learning path</h1>
         <p className="mt-1 text-ink-soft">
-          Six units from first kana to travel confidence. Finish a lesson to unlock the next.
+          Six units from first kana to travel confidence. Start any lesson, in any order.
         </p>
         <div className="mt-4 max-w-md">
           <ProgressBar value={completedCount} max={LESSONS.length} />

@@ -129,16 +129,13 @@ export function getPathStates(): LessonState[] {
   }[];
   const map = new Map(rows.map((r) => [r.lesson_id, r]));
 
-  let prevCompleted = true; // virtual "lesson before the first" is done
   return LESSONS.map((lesson) => {
     const row = map.get(lesson.id);
     const status = (row?.status as LessonStatus) ?? 'not_started';
-    const unlocked = prevCompleted;
-    prevCompleted = status === 'completed';
     return {
       lessonId: lesson.id,
       status,
-      unlocked,
+      unlocked: true,
       bestAccuracy: row?.best_accuracy ?? 0,
       attempts: row?.attempts ?? 0,
       xpEarned: row?.xp_earned ?? 0,
