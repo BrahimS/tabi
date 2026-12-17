@@ -1,14 +1,16 @@
 import Link from 'next/link';
 import { getDueVocab, getDueCount, getWeakSpotCards } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 import { ReviewHub } from '@/components/ReviewHub';
 import { IconBook } from '@/components/icons';
 
 export const dynamic = 'force-dynamic';
 
-export default function ReviewPage() {
-  const total = getDueCount();
-  const cards = getDueVocab(40);
-  const weak = getWeakSpotCards(15);
+export default async function ReviewPage() {
+  const user = await requireUser();
+  const total = getDueCount(user.id);
+  const cards = getDueVocab(user.id, 40);
+  const weak = getWeakSpotCards(user.id, 15);
   const remaining = Math.max(0, total - cards.length);
 
   return (

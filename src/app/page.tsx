@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { getDashboardData } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 import { ProgressBar } from '@/components/ProgressBar';
 import { SpeakButton } from '@/components/SpeakButton';
 import {
@@ -80,7 +81,8 @@ function StatCard({
 }
 
 export default async function DashboardPage() {
-  const d = getDashboardData();
+  const user = await requireUser();
+  const d = getDashboardData(user.id);
   const { profile, state, stats, nextLesson, currentLesson, recentAttempts, todayXp } = d;
   const dailyGoal = Math.max(1, profile.daily_goal_xp || 25);
   const name = profile.display_name?.trim();

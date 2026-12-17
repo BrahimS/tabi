@@ -1,6 +1,8 @@
 import { getDashboardData, getProfile } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 import { ProfileForm } from '@/components/ProfileForm';
 import { BackupPanel } from '@/components/BackupPanel';
+import { LogoutButton } from '@/components/LogoutButton';
 import { IconStar, IconTarget, IconBook, IconZap } from '@/components/icons';
 
 export const dynamic = 'force-dynamic';
@@ -20,15 +22,24 @@ const GOAL_LABELS: Record<string, string> = {
   other: 'Other',
 };
 
-export default function ProfilePage() {
-  const d = getDashboardData();
-  const profile = getProfile();
+export default async function ProfilePage() {
+  const user = await requireUser();
+  const d = getDashboardData(user.id);
+  const profile = getProfile(user.id);
 
   return (
     <div className="mx-auto max-w-2xl space-y-6">
       <div>
         <h1 className="text-3xl font-extrabold tracking-tight">Profile</h1>
         <p className="mt-1 text-ink-soft">Your learning profile and journey so far.</p>
+      </div>
+
+      <div className="card flex flex-wrap items-center justify-between gap-4 p-6">
+        <div>
+          <h2 className="text-lg font-extrabold">Account</h2>
+          <p className="mt-1 text-sm text-ink-soft">{user.email}</p>
+        </div>
+        <LogoutButton />
       </div>
 
       {/* journey stats */}

@@ -1,6 +1,8 @@
 'use server';
 
 import { getDb } from './db';
+import { requireUser } from './auth';
+import { ensureAccountRows } from './auth-store';
 import {
   getPathStates,
   getVocabState,
@@ -25,22 +27,23 @@ export interface ActionResult {
 
 /** Mark a lesson as started (in_progress) if it's the user's turn. */
 export async function markLessonStarted(lessonId: string): Promise<ActionResult> {
+  const user = await requireUser();
   const lesson = LESSON_INDEX.get(lessonId);
   if (!lesson) return { ok: false, error: 'Unknown lesson' };
 
-  const state = getPathStates().find((s) => s.lessonId === lessonId);
+  const state = getPathStates(user.id).find((s) => s.lessonId === lessonId);
   if (!state || !state.unlocked) return { ok: false, error: 'Lesson is locked' };
   if (state.status === 'completed') return { ok: true };
 
   const db = getDb();
   db.prepare(
-    `INSERT INTO lesson_progress (lesson_id, status, updated_at)
-     VALUES (?, 'in_progress', datetime('now'))
-     ON CONFLICT(lesson_id) DO UPDATE SET
+    `INSERT INTO account_lesson_progress (user_id, lesson_id, status, updated_at)
+     VALUES (?, ?, 'in_progress', datetime('now'))
+     ON CONFLICT(user_id, lesson_id) DO UPDATE SET
        status = 'in_progress',
        updated_at = datetime('now')
-     WHERE lesson_progress.status = 'not_started'`,
-  ).run(lessonId);
+     WHERE account_lesson_progress.status = 'not_started'`,
+  ).run(user.id, lessonId);
   return { ok: true };
 }
 
@@ -50,10 +53,11 @@ export async function completeLesson(
   correct: number,
   total: number,
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const lesson = LESSON_INDEX.get(lessonId);
   if (!lesson) return { ok: false, error: 'Unknown lesson' };
 
-  const state = getPathStates().find((s) => s.lessonId === lessonId);
+  const state = getPathStates(user.id).find((s) => s.lessonId === lessonId);
   if (!state || !state.unlocked) return { ok: false, error: 'Lesson is locked' };
 
   const safeCorrect = Math.max(0, Math.min(correct, total));
@@ -67,33 +71,33 @@ export async function completeLesson(
   db.exec('BEGIN');
   try {
     db.prepare(
-      `INSERT INTO lesson_progress (lesson_id, status, best_accuracy, attempts, xp_earned, completed_at, updated_at)
-       VALUES (?, 'completed', ?, 1, ?, ?, datetime('now'))
-       ON CONFLICT(lesson_id) DO UPDATE SET
+      `INSERT INTO account_lesson_progress (user_id, lesson_id, status, best_accuracy, attempts, xp_earned, completed_at, updated_at)
+       VALUES (?, ?, 'completed', ?, 1, ?, ?, datetime('now'))
+       ON CONFLICT(user_id, lesson_id) DO UPDATE SET
          status = 'completed',
          best_accuracy = MAX(best_accuracy, excluded.best_accuracy),
          attempts = attempts + 1,
          xp_earned = xp_earned + excluded.xp_earned,
          completed_at = COALESCE(completed_at, excluded.completed_at),
          updated_at = datetime('now')`,
-    ).run(lessonId, accuracy, xpEarned, today);
+    ).run(user.id, lessonId, accuracy, xpEarned, today);
 
     db.prepare(
-      `INSERT INTO quiz_attempts (lesson_id, correct, total, xp_earned)
-       VALUES (?, ?, ?, ?)`,
-    ).run(lessonId, safeCorrect, total, xpEarned);
+      `INSERT INTO account_quiz_attempts (user_id, lesson_id, correct, total, xp_earned)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(user.id, lessonId, safeCorrect, total, xpEarned);
 
     // Seed every vocab item into the review deck (ignore if already known)
     const insertVocab = db.prepare(
-      `INSERT OR IGNORE INTO vocab_state (vocab_key, lesson_id, status, due_date)
-       VALUES (?, ?, 'learning', ?)`,
+      `INSERT OR IGNORE INTO account_vocab_state (user_id, vocab_key, lesson_id, status, due_date)
+       VALUES (?, ?, ?, 'learning', ?)`,
     );
     for (const item of lesson.vocab) {
-      insertVocab.run(vocabKey(lesson.id, item.id), lesson.id, today);
+      insertVocab.run(user.id, vocabKey(lesson.id, item.id), lesson.id, today);
     }
 
-    touchActivity();
-    addXp(xpEarned);
+    touchActivity(user.id);
+    addXp(user.id, xpEarned);
 
     db.exec('COMMIT');
   } catch (e) {
@@ -108,10 +112,11 @@ const GRADES: Grade[] = ['again', 'hard', 'good', 'easy'];
 
 /** Grade a review card; persists SRS state and awards a little XP. */
 export async function submitReview(vocabKeyStr: string, grade: string): Promise<ActionResult> {
+  const user = await requireUser();
   if (!GRADES.includes(grade as Grade)) return { ok: false, error: 'Invalid grade' };
   if (!VOCAB_INDEX.has(vocabKeyStr)) return { ok: false, error: 'Unknown word' };
 
-  const row = getVocabState(vocabKeyStr);
+  const row = getVocabState(user.id, vocabKeyStr);
   if (!row) return { ok: false, error: 'Word not learned yet' };
 
   const result = applyGrade(row, grade as Grade);
@@ -121,10 +126,10 @@ export async function submitReview(vocabKeyStr: string, grade: string): Promise<
   db.exec('BEGIN');
   try {
     db.prepare(
-      `UPDATE vocab_state SET
+      `UPDATE account_vocab_state SET
          status = ?, ease = ?, interval_days = ?, due_date = ?,
          reps = ?, lapses = ?, last_reviewed = ?, updated_at = datetime('now')
-       WHERE vocab_key = ?`,
+       WHERE user_id = ? AND vocab_key = ?`,
     ).run(
       result.status,
       result.ease,
@@ -133,10 +138,11 @@ export async function submitReview(vocabKeyStr: string, grade: string): Promise<
       result.reps,
       result.lapses,
       todayStr(),
+      user.id,
       vocabKeyStr,
     );
-    touchActivity();
-    addXp(xp);
+    touchActivity(user.id);
+    addXp(user.id, xp);
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
@@ -156,7 +162,9 @@ export async function updateProfile(input: {
   daily_goal_xp?: number;
   motivation?: string;
 }): Promise<ActionResult> {
+  const user = await requireUser();
   const db = getDb();
+  ensureAccountRows(db, user.id);
   const fields: string[] = [];
   const params: (string | number)[] = [];
 
@@ -186,27 +194,28 @@ export async function updateProfile(input: {
   }
   if (fields.length === 0) return { ok: false, error: 'Nothing to update' };
 
-  db.prepare(`UPDATE profile SET ${fields.join(', ')} WHERE id = 1`).run(...params);
+  db.prepare(`UPDATE account_profile SET ${fields.join(', ')} WHERE user_id = ?`).run(...params, user.id);
   return { ok: true };
 }
 
 /** Record one writing-practice attempt; +1 XP when self-marked correct. */
 export async function logWritingPractice(glyph: string, correct: boolean): Promise<ActionResult> {
+  const user = await requireUser();
   const g = String(glyph).slice(0, 12);
   if (!g.trim()) return { ok: false, error: 'Invalid glyph' };
 
   const db = getDb();
   db.prepare(
-    `INSERT INTO writing_practice (glyph, count, correct, last_practiced)
-     VALUES (?, 1, ?, datetime('now'))
-     ON CONFLICT(glyph) DO UPDATE SET
+    `INSERT INTO account_writing_practice (user_id, glyph, count, correct, last_practiced)
+     VALUES (?, ?, 1, ?, datetime('now'))
+     ON CONFLICT(user_id, glyph) DO UPDATE SET
        count = count + 1,
        correct = correct + excluded.correct,
        last_practiced = datetime('now')`,
-  ).run(g, correct ? 1 : 0);
+  ).run(user.id, g, correct ? 1 : 0);
 
-  touchActivity();
-  if (correct) addXp(1);
+  touchActivity(user.id);
+  if (correct) addXp(user.id, 1);
   return { ok: true };
 }
 
@@ -222,6 +231,7 @@ export interface InkStroke {
  * can fall back to self-check.
  */
 export async function recognizeInk(strokes: InkStroke[]): Promise<ActionResult> {
+  await requireUser();
   const ink = (Array.isArray(strokes) ? strokes : [])
     .slice(0, 40)
     .map((s) => [
@@ -285,7 +295,8 @@ function extractCandidates(data: unknown): string[] {
 }
 
 export async function fetchTripDeck(scenario: TripScenario): Promise<TripItem[]> {
-  return getTripDeck(scenario);
+  const user = await requireUser();
+  return getTripDeck(user.id, scenario);
 }
 
 /** Award XP for finishing a dialogue scene; wrong picks cost 2 XP each (floor 3). */
@@ -298,6 +309,7 @@ export async function completeDialogue(
   sceneId: string,
   mistakes: number,
 ): Promise<ActionResult & { xp?: number; improved?: boolean }> {
+  const user = await requireUser();
   const scene = DIALOGUE_INDEX.get(sceneId);
   if (!scene) return { ok: false, error: 'Unknown scene' };
 
@@ -306,8 +318,8 @@ export async function completeDialogue(
 
   const db = getDb();
   const prev = db
-    .prepare('SELECT best_xp, best_mistakes FROM dialogue_progress WHERE scene_id = ?')
-    .get(sceneId) as { best_xp: number; best_mistakes: number | null } | undefined;
+    .prepare('SELECT best_xp, best_mistakes FROM account_dialogue_progress WHERE user_id = ? AND scene_id = ?')
+    .get(user.id, sceneId) as { best_xp: number; best_mistakes: number | null } | undefined;
 
   let earned = 0;
   let improved = false;
@@ -322,35 +334,37 @@ export async function completeDialogue(
   }
 
   db.prepare(
-    `INSERT INTO dialogue_progress (scene_id, completions, best_xp, best_mistakes, last_played)
-     VALUES (?, 1, ?, ?, datetime('now'))
-     ON CONFLICT(scene_id) DO UPDATE SET
+    `INSERT INTO account_dialogue_progress (user_id, scene_id, completions, best_xp, best_mistakes, last_played)
+     VALUES (?, ?, 1, ?, ?, datetime('now'))
+     ON CONFLICT(user_id, scene_id) DO UPDATE SET
        completions = completions + 1,
        best_xp = MAX(best_xp, excluded.best_xp),
        best_mistakes = MIN(COALESCE(best_mistakes, 999), excluded.best_mistakes),
        last_played = datetime('now')`,
-  ).run(sceneId, runXp, m);
+  ).run(user.id, sceneId, runXp, m);
 
-  touchActivity();
-  if (earned > 0) addXp(earned);
+  touchActivity(user.id);
+  if (earned > 0) addXp(user.id, earned);
   return { ok: true, xp: earned, improved };
 }
 
 /** Serialize all progress to a JSON backup string. */
 export async function exportBackup(): Promise<string> {
-  return JSON.stringify(exportProgress(), null, 2);
+  const user = await requireUser();
+  return JSON.stringify(exportProgress(user.id), null, 2);
 }
 
 /** Restore progress from a backup JSON string. Validates before touching the DB. */
 export async function importBackup(json: string): Promise<ActionResult> {
+  const user = await requireUser();
   let raw: unknown;
   try {
     raw = JSON.parse(json);
   } catch {
     return { ok: false, error: 'That file is not valid JSON' };
   }
-  const res = importProgress(raw);
-  if (res.ok) touchActivity();
+  const res = importProgress(user.id, raw);
+  if (res.ok) touchActivity(user.id);
   return res;
 }
 
@@ -361,11 +375,12 @@ export async function logTripSession(
   score: number,
   answered: number,
 ): Promise<ActionResult> {
+  const user = await requireUser();
   const db = getDb();
   db.prepare(
-    `INSERT INTO trip_sessions (scenario, duration_s, score, answered)
-     VALUES (?, ?, ?, ?)`,
-  ).run(String(scenario), Math.max(0, durationS | 0), Math.max(0, score | 0), Math.max(0, answered | 0));
-  touchActivity();
+    `INSERT INTO account_trip_sessions (user_id, scenario, duration_s, score, answered)
+     VALUES (?, ?, ?, ?, ?)`,
+  ).run(user.id, String(scenario), Math.max(0, durationS | 0), Math.max(0, score | 0), Math.max(0, answered | 0));
+  touchActivity(user.id);
   return { ok: true };
 }

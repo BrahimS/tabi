@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { UNITS } from '@/lib/content';
 import { PhrasebookClient, type PhraseSection } from '@/components/PhrasebookClient';
+import { requireUser } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,7 +10,8 @@ export const metadata: Metadata = {
   description: 'Every word and phrase from your curriculum, grouped by situation — searchable and printable.',
 };
 
-export default function PhrasesPage() {
+export default async function PhrasesPage() {
+  await requireUser();
   const sections: PhraseSection[] = UNITS.flatMap((unit) =>
     unit.lessons
       .map((lesson) => ({

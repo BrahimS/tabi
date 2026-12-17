@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import Link from 'next/link';
 import { LESSON_INDEX, UNIT_INDEX, LESSONS } from '@/lib/content';
 import { getPathStates } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 import { buildQuiz } from '@/lib/quiz';
 import { videosForLesson } from '@/lib/videos';
 import { LessonPlayer } from '@/components/LessonPlayer';
@@ -16,13 +17,14 @@ export default async function LessonPage({
   params: Promise<{ id: string }>;
   searchParams: Promise<{ phase?: string }>;
 }) {
+  const user = await requireUser();
   const { id } = await params;
   const { phase } = await searchParams;
   const lesson = LESSON_INDEX.get(id);
   if (!lesson) notFound();
 
   const unit = UNIT_INDEX.get(lesson.unitId)!;
-  const states = getPathStates();
+  const states = getPathStates(user.id);
   const idx = LESSONS.findIndex((l) => l.id === lesson.id);
   const state = states[idx];
   const nextLesson = LESSONS[idx + 1]

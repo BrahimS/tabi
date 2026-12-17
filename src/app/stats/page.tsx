@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { getStats } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 import { IconTarget, IconStar, IconZap, IconRefresh, IconPen } from '@/components/icons';
 
 export const dynamic = 'force-dynamic';
@@ -8,8 +9,9 @@ function pct(n: number, d: number) {
   return d ? Math.round((n / d) * 100) : 0;
 }
 
-export default function StatsPage() {
-  const s = getStats();
+export default async function StatsPage() {
+  const user = await requireUser();
+  const s = getStats(user.id);
   const maxDayXp = Math.max(1, ...s.xpByDay.map((d) => d.xp));
 
   return (

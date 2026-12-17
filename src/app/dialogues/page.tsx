@@ -1,11 +1,13 @@
 import { AvatarConversation } from '@/components/AvatarConversation';
 import { DialogueHub } from '@/components/DialogueHub';
 import { getDialogueStates } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-export default function DialoguesPage() {
-  const states = Object.fromEntries(getDialogueStates());
+export default async function DialoguesPage() {
+  const user = await requireUser();
+  const states = Object.fromEntries(getDialogueStates(user.id));
   return (
     <div>
       <header className="mx-auto max-w-2xl">

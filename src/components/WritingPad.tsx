@@ -6,6 +6,7 @@ import { SpeakButton } from './SpeakButton';
 import { StrokeGuide, hasStrokeData } from './StrokeGuide';
 import { IconArrowRight, IconCheck, IconRefresh, IconStar } from './icons';
 import type { WritingDeck, WritingItem } from '@/lib/data';
+import { brushSegmentWidth, smoothBrushWidth } from '@/lib/brush';
 
 interface Point {
   x: number;
@@ -18,13 +19,13 @@ interface Stroke {
   size: number;
 }
 
-const BRUSHES = [1.5, 2.5, 3.5, 4.5, 5.5, 7, 8.5, 10, 12.5, 15];
-const BRUSH_DOTS = [4, 5.5, 7, 8.5, 10, 11.5, 13, 14.5, 16, 17];
+const BRUSHES = [2, 3, 4.5, 6, 7.5, 9, 11, 13, 15, 17];
+const BRUSH_DOTS = [5, 6.5, 8, 9.5, 11, 12.5, 14, 15.5, 17, 18];
 const BRUSH_KEY = 'tabi-brush';
 
 const LOGICAL = 300;
 const JP_FONT = `'Hiragino Sans','Hiragino Kaku Gothic ProN','Yu Gothic','Meiryo',sans-serif`;
-const INK_COLOR = '#241a12';
+const inkColor = (alpha: number) => `rgba(36, 26, 18, ${alpha})`;
 
 type Tab = 'hiragana' | 'katakana' | 'words';
 const TABS: { id: Tab; label: string }[] = [
@@ -42,6 +43,7 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
   const strokesRef = useRef<Stroke[]>([]);
   const currentRef = useRef<Stroke | null>(null);
   const prevMidRef = useRef<{ x: number; y: number } | null>(null);
+  const liveWidthRef = useRef<number | null>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const t0Ref = useRef(0);
 
@@ -89,17 +91,31 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
   const getCtx = () => canvasRef.current?.getContext('2d') ?? null;
 
   const drawSegment = useCallback(
-    (ctx: CanvasRenderingContext2D, a: Point, b: Point, size: number) => {
+    (ctx: CanvasRenderingContext2D, a: Point, b: Point, width: number) => {
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const from = prevMidRef.current ?? { x: a.x, y: a.y };
-      ctx.strokeStyle = INK_COLOR;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = (-dy / len) * width * 0.2;
+      const ny = (dx / len) * width * 0.2;
+
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.lineWidth = size * (0.5 + (a.p + b.p) / 2);
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.quadraticCurveTo(a.x, a.y, mid.x, mid.y);
-      ctx.stroke();
+      const paint = (offsetX: number, offsetY: number, lineWidth: number, alpha: number) => {
+        ctx.strokeStyle = inkColor(alpha);
+        ctx.lineWidth = lineWidth;
+        ctx.beginPath();
+        ctx.moveTo(from.x + offsetX, from.y + offsetY);
+        ctx.quadraticCurveTo(a.x + offsetX, a.y + offsetY, mid.x + offsetX, mid.y + offsetY);
+        ctx.stroke();
+      };
+
+      // A dense center with two faint bristle edges gives the stroke a brushed,
+      // slightly dry-ink texture instead of a perfectly uniform digital pen line.
+      paint(0, 0, width, 0.9);
+      paint(nx, ny, Math.max(0.25, width * 0.22), 0.24);
+      paint(-nx, -ny, Math.max(0.25, width * 0.16), 0.18);
       prevMidRef.current = mid;
     },
     [],
@@ -110,14 +126,20 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
       const pts = s.points;
       if (pts.length === 0) return;
       if (pts.length === 1) {
-        ctx.fillStyle = INK_COLOR;
+        ctx.fillStyle = inkColor(0.88);
         ctx.beginPath();
-        ctx.arc(pts[0].x, pts[0].y, s.size * 0.45, 0, Math.PI * 2);
+        ctx.ellipse(pts[0].x, pts[0].y, s.size * 0.42, s.size * 0.34, -0.5, 0, Math.PI * 2);
         ctx.fill();
         return;
       }
       prevMidRef.current = null;
-      for (let i = 1; i < pts.length; i++) drawSegment(ctx, pts[i - 1], pts[i], s.size);
+      let width: number | null = null;
+      for (let i = 1; i < pts.length; i++) {
+        const progress = pts.length > 1 ? i / (pts.length - 1) : undefined;
+        const rawWidth = brushSegmentWidth(pts[i - 1], pts[i], s.size, progress);
+        width = smoothBrushWidth(width, rawWidth);
+        drawSegment(ctx, pts[i - 1], pts[i], width);
+      }
       prevMidRef.current = null;
     },
     [drawSegment],
@@ -182,6 +204,9 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
     }
     currentRef.current = null;
     prevMidRef.current = null;
+    liveWidthRef.current = null;
+    // Re-render the finished stroke with its final entry/release taper.
+    redrawAll();
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -191,13 +216,17 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
     const pt = toPoint(e);
     currentRef.current = { points: [pt], size: BRUSHES[brushIdx] };
     prevMidRef.current = { x: pt.x, y: pt.y };
+    liveWidthRef.current = null;
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cur = currentRef.current;
     if (!cur) return;
-    // coalesced events give smoother curves on fast stylus strokes
-    const events = e.nativeEvent.getCoalescedEvents?.() ?? [e.nativeEvent];
+    // Coalesced events give smoother curves on fast stylus strokes. Some
+    // browsers/tests expose the method but return an empty list, so fall back
+    // to the event itself rather than dropping the stroke segment.
+    const coalesced = e.nativeEvent.getCoalescedEvents?.();
+    const events = coalesced && coalesced.length > 0 ? coalesced : [e.nativeEvent];
     const ctx = getCtx();
     for (const ev of events) {
       const pt = toPoint({
@@ -209,7 +238,12 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
       const last = cur.points[cur.points.length - 1];
       if (Math.hypot(pt.x - last.x, pt.y - last.y) < 0.8) continue;
       cur.points.push(pt);
-      if (ctx) drawSegment(ctx, last, pt, cur.size);
+      if (ctx) {
+        const rawWidth = brushSegmentWidth(last, pt, cur.size);
+        const width = smoothBrushWidth(liveWidthRef.current, rawWidth);
+        liveWidthRef.current = width;
+        drawSegment(ctx, last, pt, width);
+      }
     }
   };
 
@@ -264,7 +298,7 @@ export function WritingPad({ deck }: { deck: WritingDeck }) {
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,420px)_1fr]">
       {/* --- pad --- */}
       <div className="card overflow-hidden p-4">
-        <div className="relative aspect-square w-full select-none overflow-hidden rounded-xl border border-line bg-white">
+        <div className="relative aspect-square w-full select-none overflow-hidden rounded-xl border border-line bg-[#fffdf8]">
           {/* genkouyoushi-style grid */}
           <svg
             className="pointer-events-none absolute inset-0 h-full w-full"
