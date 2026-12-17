@@ -19,8 +19,8 @@ interface Stroke {
   size: number;
 }
 
-const BRUSHES = [1.5, 2.5, 3.5, 4.5, 5.5, 7, 8.5, 10, 12.5, 15];
-const BRUSH_DOTS = [4, 5.5, 7, 8.5, 10, 11.5, 13, 14.5, 16, 17];
+const BRUSHES = [2, 3, 4.5, 6, 7.5, 9, 11, 13, 15, 17];
+const BRUSH_DOTS = [5, 6.5, 8, 9.5, 11, 12.5, 14, 15.5, 17, 18];
 const BRUSH_KEY = 'tabi-brush';
 
 const LOGICAL = 300;

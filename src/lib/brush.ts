@@ -27,9 +27,9 @@ export function brushSegmentWidth(
   const dt = Math.max(1, b.t - a.t);
   const distance = Math.hypot(b.x - a.x, b.y - a.y);
   const speed = distance / dt; // logical px/ms
-  const speedFactor = clamp(1.12 - speed * 0.32, 0.52, 1.12);
+  const speedFactor = clamp(1.18 - speed * 0.24, 0.64, 1.18);
 
-  let width = size * (0.42 + pressure * 0.9) * speedFactor;
+  let width = size * (0.52 + pressure * 1.05) * speedFactor;
 
   if (progress !== undefined) {
     const entry = easeOutCubic(clamp(progress / 0.14, 0, 1));
@@ -37,7 +37,7 @@ export function brushSegmentWidth(
     width *= (0.34 + entry * 0.66) * (1 - release * 0.72);
   }
 
-  return clamp(width, 0.35, size * 1.65);
+  return clamp(width, 0.5, size * 1.9);
 }
 
 /** Exponential smoothing so pressure jitter does not make the ink edge noisy. */
