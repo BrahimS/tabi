@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { VIDEOS, type VideoItem } from '@/lib/videos';
 import { UNIT_INDEX } from '@/lib/content';
 import { VideoCard } from '@/components/VideoCard';
+import { requireUser } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,8 @@ const SECTIONS: { id: VideoItem['section']; title: string; blurb: string }[] = [
   },
 ];
 
-export default function WatchPage() {
+export default async function WatchPage() {
+  await requireUser();
   return (
     <div className="mx-auto max-w-4xl">
       <div className="mb-8">

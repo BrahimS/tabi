@@ -1,8 +1,10 @@
 import { TripSession } from '@/components/TripSession';
+import { requireUser } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
 
-export default function TripPage() {
+export default async function TripPage() {
+  await requireUser();
   return (
     <div>
       <header className="mx-auto max-w-2xl">

@@ -1,13 +1,15 @@
 import Link from 'next/link';
 import { getPathStates, UNITS, LESSONS } from '@/lib/data';
+import { requireUser } from '@/lib/auth';
 import { lessonXp } from '@/lib/content';
 import { ProgressBar } from '@/components/ProgressBar';
 import { IconArrowRight, IconCheck, IconLock, IconPlay } from '@/components/icons';
 
 export const dynamic = 'force-dynamic';
 
-export default function LearnPage() {
-  const states = getPathStates();
+export default async function LearnPage() {
+  const user = await requireUser();
+  const states = getPathStates(user.id);
   const stateMap = new Map(states.map((s) => [s.lessonId, s]));
   const completedCount = states.filter((s) => s.status === 'completed').length;
 

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import Link from 'next/link';
 import './globals.css';
 import { getDueCount } from '@/lib/data';
+import { getCurrentUser } from '@/lib/auth';
 import { IconBook, IconChart, IconChat, IconList, IconPen, IconRefresh, IconUser, IconVideo, IconZap } from '@/components/icons';
 import { ServiceWorkerReg } from '@/components/ServiceWorkerReg';
 
@@ -17,7 +18,8 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { themeColor: '#c2402a' };
 
 export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const due = await getDueCount();
+  const user = await getCurrentUser();
+  const due = user ? getDueCount(user.id) : 0;
 
   return (
     <html lang="en">
@@ -43,6 +45,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
               </span>
             </Link>
 
+            {user && (
             <nav className="flex items-center gap-1 sm:gap-2">
               <Link
                 href="/learn"
@@ -113,6 +116,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
                 <span className="hidden sm:inline">Profile</span>
               </Link>
             </nav>
+            )}
           </div>
         </header>
 

@@ -1,4 +1,5 @@
 import { getDb } from './db';
+import { ensureAccountRows } from './auth-store';
 import { TRIP_SCENARIOS } from './trip';
 import type { TripItem, TripScenario } from './trip';
 import {
@@ -37,9 +38,9 @@ export interface Profile {
   created_at: string;
 }
 
-export function getProfile(): Profile {
+export function getProfile(userId: number): Profile {
   const db = getDb();
-  const row = db.prepare('SELECT * FROM profile WHERE id = 1').get() as Profile | undefined;
+  const row = db.prepare('SELECT * FROM account_profile WHERE user_id = ?').get(userId) as Profile | undefined;
   return (
     row ?? {
       display_name: '',
@@ -58,20 +59,21 @@ export interface UserState {
   last_active_date: string | null;
 }
 
-export function getUserState(): UserState {
+export function getUserState(userId: number): UserState {
   const db = getDb();
   const row = db
-    .prepare('SELECT xp, streak, last_active_date FROM user_state WHERE id = 1')
-    .get() as UserState | undefined;
+    .prepare('SELECT xp, streak, last_active_date FROM account_user_state WHERE user_id = ?')
+    .get(userId) as UserState | undefined;
   return row ?? { xp: 0, streak: 0, last_active_date: null };
 }
 
 /** Call whenever the user does meaningful activity (lesson, review). */
-export function touchActivity(): void {
+export function touchActivity(userId: number): void {
   const db = getDb();
+  ensureAccountRows(db, userId);
   const today = todayStr();
   const yesterday = addDays(today, -1);
-  const s = getUserState();
+  const s = getUserState(userId);
   let streak = s.streak;
   if (s.last_active_date === today) {
     // same day — keep streak
@@ -80,24 +82,26 @@ export function touchActivity(): void {
   } else {
     streak = 1;
   }
-  db.prepare('UPDATE user_state SET streak = ?, last_active_date = ? WHERE id = 1').run(
+  db.prepare('UPDATE account_user_state SET streak = ?, last_active_date = ? WHERE user_id = ?').run(
     streak,
     today,
+    userId,
   );
 }
 
-export function addXp(amount: number): void {
+export function addXp(userId: number, amount: number): void {
   const db = getDb();
-  db.prepare('UPDATE user_state SET xp = xp + ? WHERE id = 1').run(amount);
-  db.prepare('INSERT INTO xp_events (amount) VALUES (?)').run(amount);
+  ensureAccountRows(db, userId);
+  db.prepare('UPDATE account_user_state SET xp = xp + ? WHERE user_id = ?').run(amount, userId);
+  db.prepare('INSERT INTO account_xp_events (user_id, amount) VALUES (?, ?)').run(userId, amount);
 }
 
 /** XP earned today, across every source (lessons, review, dialogues, trip). */
-export function getTodayXp(): number {
+export function getTodayXp(userId: number): number {
   const db = getDb();
   const row = db
-    .prepare("SELECT COALESCE(SUM(amount),0) AS x FROM xp_events WHERE date(created_at) = date('now')")
-    .get() as { x: number };
+    .prepare("SELECT COALESCE(SUM(amount),0) AS x FROM account_xp_events WHERE user_id = ? AND date(created_at) = date('now')")
+    .get(userId) as { x: number };
   return row.x;
 }
 
@@ -115,11 +119,11 @@ export interface LessonState {
   completedAt: string | null;
 }
 
-export function getPathStates(): LessonState[] {
+export function getPathStates(userId: number): LessonState[] {
   const db = getDb();
   const rows = db
-    .prepare('SELECT * FROM lesson_progress')
-    .all() as {
+    .prepare('SELECT * FROM account_lesson_progress WHERE user_id = ?')
+    .all(userId) as {
     lesson_id: string;
     status: string;
     best_accuracy: number;
@@ -144,8 +148,8 @@ export function getPathStates(): LessonState[] {
   });
 }
 
-export function getLessonState(lessonId: string): LessonState | undefined {
-  return getPathStates().find((s) => s.lessonId === lessonId);
+export function getLessonState(userId: number, lessonId: string): LessonState | undefined {
+  return getPathStates(userId).find((s) => s.lessonId === lessonId);
 }
 
 export function getNextLesson(lessonId: string): Lesson | undefined {
@@ -200,24 +204,24 @@ export function rowToReviewCard(row: VocabStateRow): ReviewCard | null {
   };
 }
 
-export function getDueVocab(limit = 40): ReviewCard[] {
+export function getDueVocab(userId: number, limit = 40): ReviewCard[] {
   const db = getDb();
   const rows = db
     .prepare(
-      `SELECT * FROM vocab_state
-       WHERE due_date <= ?
+      `SELECT * FROM account_vocab_state
+       WHERE user_id = ? AND due_date <= ?
        ORDER BY due_date ASC, last_reviewed ASC
        LIMIT ?`,
     )
-    .all(todayStr(), limit) as unknown as VocabStateRow[];
+    .all(userId, todayStr(), limit) as unknown as VocabStateRow[];
   return rows.map(rowToReviewCard).filter((c): c is ReviewCard => c !== null);
 }
 
-export function getDueCount(): number {
+export function getDueCount(userId: number): number {
   const db = getDb();
   const row = db
-    .prepare('SELECT COUNT(*) AS c FROM vocab_state WHERE due_date <= ?')
-    .get(todayStr()) as { c: number };
+    .prepare('SELECT COUNT(*) AS c FROM account_vocab_state WHERE user_id = ? AND due_date <= ?')
+    .get(userId, todayStr()) as { c: number };
   return row.c;
 }
 
@@ -225,22 +229,22 @@ export function getDueCount(): number {
  * Non-mastered cards ordered by weakness (lapses, then low ease, then fewest
  * reps) — regardless of due date — for the weak-spots drill.
  */
-export function getWeakSpotCards(limit = 15): ReviewCard[] {
+export function getWeakSpotCards(userId: number, limit = 15): ReviewCard[] {
   const db = getDb();
   const rows = db
     .prepare(
-      `SELECT * FROM vocab_state
-       WHERE status != 'mastered'
+      `SELECT * FROM account_vocab_state
+       WHERE user_id = ? AND status != 'mastered'
        ORDER BY lapses DESC, ease ASC, reps ASC
        LIMIT ?`,
     )
-    .all(limit) as unknown as VocabStateRow[];
+    .all(userId, limit) as unknown as VocabStateRow[];
   return rows.map(rowToReviewCard).filter((c): c is ReviewCard => c !== null);
 }
 
-export function getVocabState(vocabKeyStr: string): VocabStateRow | undefined {
+export function getVocabState(userId: number, vocabKeyStr: string): VocabStateRow | undefined {
   const db = getDb();
-  return db.prepare('SELECT * FROM vocab_state WHERE vocab_key = ?').get(vocabKeyStr) as
+  return db.prepare('SELECT * FROM account_vocab_state WHERE user_id = ? AND vocab_key = ?').get(userId, vocabKeyStr) as
     | VocabStateRow
     | undefined;
 }
@@ -321,22 +325,22 @@ export interface DashboardData {
   todayXp: number;
 }
 
-export function getDashboardData(): DashboardData {
+export function getDashboardData(userId: number): DashboardData {
   const db = getDb();
-  const profile = getProfile();
-  const state = getUserState();
-  const path = getPathStates();
+  const profile = getProfile(userId);
+  const state = getUserState(userId);
+  const path = getPathStates(userId);
 
   const progressRows = db
-    .prepare("SELECT lesson_id, status FROM lesson_progress WHERE status = 'completed'")
-    .all() as { lesson_id: string }[];
+    .prepare("SELECT lesson_id, status FROM account_lesson_progress WHERE user_id = ? AND status = 'completed'")
+    .all(userId) as { lesson_id: string }[];
   const lessonsCompleted = progressRows.length;
 
-  const wordsRow = db.prepare('SELECT COUNT(*) AS c FROM vocab_state').get() as { c: number };
+  const wordsRow = db.prepare('SELECT COUNT(*) AS c FROM account_vocab_state WHERE user_id = ?').get(userId) as { c: number };
   const masteredRow = db
-    .prepare("SELECT COUNT(*) AS c FROM vocab_state WHERE status = 'mastered'")
-    .get() as { c: number };
-  const dueReviews = getDueCount();
+    .prepare("SELECT COUNT(*) AS c FROM account_vocab_state WHERE user_id = ? AND status = 'mastered'")
+    .get(userId) as { c: number };
+  const dueReviews = getDueCount(userId);
 
   const totalXpPossible = LESSONS.reduce((s, l) => s + lessonXp(l), 0);
 
@@ -359,8 +363,8 @@ export function getDashboardData(): DashboardData {
       : null;
 
   const attempts = db
-    .prepare('SELECT * FROM quiz_attempts ORDER BY created_at DESC LIMIT 5')
-    .all() as unknown as AttemptRow[];
+    .prepare('SELECT * FROM account_quiz_attempts WHERE user_id = ? ORDER BY created_at DESC LIMIT 5')
+    .all(userId) as unknown as AttemptRow[];
   const recentAttempts = attempts.map((a) => ({
     ...a,
     lessonTitle: LESSON_INDEX.get(a.lesson_id)?.title ?? a.lesson_id,
@@ -380,7 +384,7 @@ export function getDashboardData(): DashboardData {
     nextLesson,
     currentLesson,
     recentAttempts,
-    todayXp: getTodayXp(),
+    todayXp: getTodayXp(userId),
   };
 }
 
@@ -402,11 +406,11 @@ export interface WritingDeck {
 const isAllIn = (s: string, lo: number, hi: number) =>
   [...s].every((c) => c.codePointAt(0)! >= lo && c.codePointAt(0)! <= hi);
 
-export function getWritingDeck(): WritingDeck {
+export function getWritingDeck(userId: number): WritingDeck {
   const db = getDb();
   const countRows = db
-    .prepare('SELECT glyph, count FROM writing_practice')
-    .all() as unknown as { glyph: string; count: number }[];
+    .prepare('SELECT glyph, count FROM account_writing_practice WHERE user_id = ?')
+    .all(userId) as unknown as { glyph: string; count: number }[];
   const counts = new Map(countRows.map((r) => [r.glyph, r.count]));
 
   const hiragana: WritingItem[] = [];
@@ -489,17 +493,17 @@ export interface Stats {
   weakest: WeakWord[];
 }
 
-export function getStats(): Stats {
+export function getStats(userId: number): Stats {
   const db = getDb();
-  const { xp, streak } = getUserState();
-  const states = getPathStates();
+  const { xp, streak } = getUserState(userId);
+  const states = getPathStates(userId);
   const progressByLesson = new Map(states.map((s) => [s.lessonId, s]));
 
   const vocabRows = db
     .prepare(
-      `SELECT lesson_id, status, ease, reps, lapses, vocab_key FROM vocab_state`,
+      `SELECT lesson_id, status, ease, reps, lapses, vocab_key FROM account_vocab_state WHERE user_id = ?`,
     )
-    .all() as {
+    .all(userId) as {
     lesson_id: string;
     status: string;
     ease: number;
@@ -554,12 +558,13 @@ export function getStats(): Stats {
   const xpRows = db
     .prepare(
       `SELECT date(created_at) AS d, SUM(xp_earned) AS xp
-       FROM quiz_attempts
+       FROM account_quiz_attempts
+       WHERE user_id = ?
        GROUP BY d
        ORDER BY d DESC
        LIMIT 14`,
     )
-    .all() as { d: string; xp: number }[];
+    .all(userId) as { d: string; xp: number }[];
   const xpMap = new Map(xpRows.map((r) => [r.d, r.xp]));
   const xpByDay: DayXp[] = [];
   for (let i = 13; i >= 0; i--) {
@@ -570,30 +575,33 @@ export function getStats(): Stats {
   const totals = db
     .prepare(
       `SELECT COUNT(*) AS n, COALESCE(SUM(correct),0) AS c, COALESCE(SUM(total),0) AS t
-       FROM quiz_attempts`,
+       FROM account_quiz_attempts
+       WHERE user_id = ?`,
     )
-    .get() as { n: number; c: number; t: number };
+    .get(userId) as { n: number; c: number; t: number };
 
   const writing = db
     .prepare(
-      `SELECT COUNT(*) AS g, COALESCE(SUM(count),0) AS c FROM writing_practice`,
+      `SELECT COUNT(*) AS g, COALESCE(SUM(count),0) AS c FROM account_writing_practice WHERE user_id = ?`,
     )
-    .get() as { g: number; c: number };
+    .get(userId) as { g: number; c: number };
 
   const dialogueAgg = db
     .prepare(
       `SELECT COALESCE(SUM(completions),0) AS plays, COALESCE(SUM(best_xp),0) AS xp
-       FROM dialogue_progress`,
+       FROM account_dialogue_progress
+       WHERE user_id = ?`,
     )
-    .get() as { plays: number; xp: number };
+    .get(userId) as { plays: number; xp: number };
 
   const trip = db
     .prepare(
       `SELECT COUNT(*) AS n, COALESCE(MAX(score),0) AS best,
               COALESCE(SUM(answered),0) AS answered
-       FROM trip_sessions`,
+       FROM account_trip_sessions
+       WHERE user_id = ?`,
     )
-    .get() as { n: number; best: number; answered: number };
+    .get(userId) as { n: number; best: number; answered: number };
 
   const weakRows = [...vocabRows]
     .filter((r) => r.status !== 'mastered')
@@ -623,7 +631,7 @@ export function getStats(): Stats {
     vocabInDeck: vocabRows.length,
     vocabMastered,
     vocabTotal: units.reduce((s, u) => s + u.vocabTotal, 0),
-    dueToday: getDueCount(),
+    dueToday: getDueCount(userId),
     quizAttempts: totals.n,
     avgAccuracy: totals.t ? totals.c / totals.t : 0,
     writingGlyphs: writing.g,
@@ -647,11 +655,11 @@ export interface DialogueState {
   bestXp: number;
 }
 
-export function getDialogueStates(): Map<string, DialogueState> {
+export function getDialogueStates(userId: number): Map<string, DialogueState> {
   const db = getDb();
   const rows = db
-    .prepare('SELECT scene_id, completions, best_xp FROM dialogue_progress')
-    .all() as { scene_id: string; completions: number; best_xp: number }[];
+    .prepare('SELECT scene_id, completions, best_xp FROM account_dialogue_progress WHERE user_id = ?')
+    .all(userId) as { scene_id: string; completions: number; best_xp: number }[];
   return new Map(
     rows.map((r) => [r.scene_id, { sceneId: r.scene_id, completions: r.completions, bestXp: r.best_xp }]),
   );
@@ -659,12 +667,12 @@ export function getDialogueStates(): Map<string, DialogueState> {
 
 // ---------- trip mode ----------
 
-export function getTripDeck(scenario: TripScenario): TripItem[] {
+export function getTripDeck(userId: number, scenario: TripScenario): TripItem[] {
   const meta = TRIP_SCENARIOS.find((s) => s.id === scenario);
   if (!meta) return [];
   const db = getDb();
   const learned = new Set(
-    (db.prepare('SELECT vocab_key FROM vocab_state').all() as { vocab_key: string }[]).map(
+    (db.prepare('SELECT vocab_key FROM account_vocab_state WHERE user_id = ?').all(userId) as { vocab_key: string }[]).map(
       (r) => r.vocab_key,
     ),
   );
@@ -688,19 +696,40 @@ export function getTripDeck(scenario: TripScenario): TripItem[] {
 
 // ---------- backup / restore ----------
 
-const BACKUP_TABLES: Record<string, string[]> = {
-  lesson_progress: [
-    'lesson_id', 'status', 'best_accuracy', 'attempts', 'xp_earned', 'completed_at', 'updated_at',
-  ],
-  vocab_state: [
-    'vocab_key', 'lesson_id', 'status', 'ease', 'interval_days', 'due_date',
-    'reps', 'lapses', 'last_reviewed', 'updated_at',
-  ],
-  quiz_attempts: ['id', 'lesson_id', 'correct', 'total', 'xp_earned', 'created_at'],
-  writing_practice: ['glyph', 'count', 'correct', 'last_practiced'],
-  dialogue_progress: ['scene_id', 'completions', 'best_xp', 'best_mistakes', 'last_played'],
-  trip_sessions: ['id', 'scenario', 'duration_s', 'score', 'answered', 'created_at'],
-  xp_events: ['id', 'amount', 'created_at'],
+const BACKUP_TABLES: Record<string, { table: string; cols: string[] }> = {
+  lesson_progress: {
+    table: 'account_lesson_progress',
+    cols: [
+      'lesson_id', 'status', 'best_accuracy', 'attempts', 'xp_earned', 'completed_at', 'updated_at',
+    ],
+  },
+  vocab_state: {
+    table: 'account_vocab_state',
+    cols: [
+      'vocab_key', 'lesson_id', 'status', 'ease', 'interval_days', 'due_date',
+      'reps', 'lapses', 'last_reviewed', 'updated_at',
+    ],
+  },
+  quiz_attempts: {
+    table: 'account_quiz_attempts',
+    cols: ['id', 'lesson_id', 'correct', 'total', 'xp_earned', 'created_at'],
+  },
+  writing_practice: {
+    table: 'account_writing_practice',
+    cols: ['glyph', 'count', 'correct', 'last_practiced'],
+  },
+  dialogue_progress: {
+    table: 'account_dialogue_progress',
+    cols: ['scene_id', 'completions', 'best_xp', 'best_mistakes', 'last_played'],
+  },
+  trip_sessions: {
+    table: 'account_trip_sessions',
+    cols: ['id', 'scenario', 'duration_s', 'score', 'answered', 'created_at'],
+  },
+  xp_events: {
+    table: 'account_xp_events',
+    cols: ['id', 'amount', 'created_at'],
+  },
 };
 
 const PROFILE_COLS = ['display_name', 'level', 'goal', 'daily_goal_xp', 'motivation'];
@@ -715,24 +744,25 @@ export interface ProgressBackup {
   tables: Record<string, Record<string, unknown>[]>;
 }
 
-export function exportProgress(): ProgressBackup {
+export function exportProgress(userId: number): ProgressBackup {
   const db = getDb();
   const tables: Record<string, Record<string, unknown>[]> = {};
-  for (const [table, cols] of Object.entries(BACKUP_TABLES)) {
-    const rows = db.prepare(`SELECT ${cols.join(', ')} FROM ${table}`).all() as Record<
-      string,
-      unknown
-    >[];
-    tables[table] = rows;
+  for (const [logical, config] of Object.entries(BACKUP_TABLES)) {
+    // Autoincrement ids are database-local and are never needed to restore progress.
+    const cols = config.cols.filter((c) => c !== 'id');
+    const rows = db
+      .prepare(`SELECT ${cols.join(', ')} FROM ${config.table} WHERE user_id = ?`)
+      .all(userId) as Record<string, unknown>[];
+    tables[logical] = rows;
   }
   const profile =
     (db
-      .prepare(`SELECT ${PROFILE_COLS.join(', ')} FROM profile WHERE id = 1`)
-      .get() as Record<string, unknown>) ?? {};
+      .prepare(`SELECT ${PROFILE_COLS.join(', ')} FROM account_profile WHERE user_id = ?`)
+      .get(userId) as Record<string, unknown>) ?? {};
   const user_state =
     (db
-      .prepare(`SELECT ${USER_STATE_COLS.join(', ')} FROM user_state WHERE id = 1`)
-      .get() as Record<string, unknown>) ?? {};
+      .prepare(`SELECT ${USER_STATE_COLS.join(', ')} FROM account_user_state WHERE user_id = ?`)
+      .get(userId) as Record<string, unknown>) ?? {};
   return {
     format: 'tabi-backup',
     version: 1,
@@ -747,22 +777,22 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Validate and restore a backup. Wipes current progress — callers confirm first. */
-export function importProgress(raw: unknown): { ok: boolean; error?: string } {
+/** Validate and restore a backup for one account. Wipes that account's progress — callers confirm first. */
+export function importProgress(userId: number, raw: unknown): { ok: boolean; error?: string } {
   if (!isRecord(raw)) return { ok: false, error: 'Not a JSON object' };
   if (raw.format !== 'tabi-backup') return { ok: false, error: 'Not a Tabi backup file' };
   if (raw.version !== 1) return { ok: false, error: `Unsupported backup version` };
   if (!isRecord(raw.tables)) return { ok: false, error: 'Missing table data' };
 
-  // Validate before touching the DB.
-  for (const [table, cols] of Object.entries(BACKUP_TABLES)) {
-    const rows = raw.tables[table];
+  // Validate before touching the DB. Older backups may include autoincrement ids.
+  for (const [logical, config] of Object.entries(BACKUP_TABLES)) {
+    const rows = raw.tables[logical];
     if (rows === undefined) continue; // missing table = skip it
-    if (!Array.isArray(rows)) return { ok: false, error: `Table ${table} is not an array` };
+    if (!Array.isArray(rows)) return { ok: false, error: `Table ${logical} is not an array` };
     for (const row of rows) {
-      if (!isRecord(row)) return { ok: false, error: `Bad row in ${table}` };
-      const bad = Object.keys(row).find((k) => !cols.includes(k));
-      if (bad) return { ok: false, error: `Unknown column ${bad} in ${table}` };
+      if (!isRecord(row)) return { ok: false, error: `Bad row in ${logical}` };
+      const bad = Object.keys(row).find((k) => !config.cols.includes(k));
+      if (bad) return { ok: false, error: `Unknown column ${bad} in ${logical}` };
     }
   }
   if (raw.profile !== undefined && !isRecord(raw.profile)) {
@@ -775,29 +805,38 @@ export function importProgress(raw: unknown): { ok: boolean; error?: string } {
   const db = getDb();
   db.exec('BEGIN');
   try {
-    for (const [table, cols] of Object.entries(BACKUP_TABLES)) {
-      const rows = (raw.tables as Record<string, unknown>)[table] as
+    ensureAccountRows(db, userId);
+    for (const [logical, config] of Object.entries(BACKUP_TABLES)) {
+      const rows = (raw.tables as Record<string, unknown>)[logical] as
         | Record<string, unknown>[]
         | undefined;
-      db.prepare(`DELETE FROM ${table}`).run();
+      db.prepare(`DELETE FROM ${config.table} WHERE user_id = ?`).run(userId);
       if (!rows) continue;
+      const insertCols = config.cols.filter((c) => c !== 'id');
       const insert = db.prepare(
-        `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+        `INSERT INTO ${config.table} (user_id, ${insertCols.join(', ')})
+         VALUES (?, ${insertCols.map(() => '?').join(', ')})`,
       );
       for (const row of rows) {
-        insert.run(...cols.map((c) => (row[c] === undefined ? null : (row[c] as never))));
+        insert.run(userId, ...insertCols.map((c) => (row[c] === undefined ? null : (row[c] as never))));
       }
     }
-    const profile = raw.profile as Record<string, unknown>;
+    const profile = (raw.profile ?? {}) as Record<string, unknown>;
     for (const c of PROFILE_COLS) {
       if (profile[c] !== undefined) {
-        db.prepare(`UPDATE profile SET ${c} = ? WHERE id = 1`).run(profile[c] as string);
+        db.prepare(`UPDATE account_profile SET ${c} = ? WHERE user_id = ?`).run(
+          profile[c] as string,
+          userId,
+        );
       }
     }
-    const us = raw.user_state as Record<string, unknown>;
+    const us = (raw.user_state ?? {}) as Record<string, unknown>;
     for (const c of USER_STATE_COLS) {
       if (us[c] !== undefined) {
-        db.prepare(`UPDATE user_state SET ${c} = ? WHERE id = 1`).run(us[c] as never);
+        db.prepare(`UPDATE account_user_state SET ${c} = ? WHERE user_id = ?`).run(
+          us[c] as never,
+          userId,
+        );
       }
     }
     db.exec('COMMIT');

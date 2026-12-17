@@ -101,6 +101,125 @@ CREATE TABLE IF NOT EXISTS trip_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_vocab_due ON vocab_state(due_date);
 CREATE INDEX IF NOT EXISTS idx_attempts_created ON quiz_attempts(created_at);
+
+-- Account-scoped schema. The tables above are the pre-auth legacy format and
+-- are only kept so an existing single-user database can be claimed by the
+-- first account created after upgrading.
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS account_profile (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  display_name TEXT NOT NULL DEFAULT '',
+  level TEXT NOT NULL DEFAULT 'complete_beginner',
+  goal TEXT NOT NULL DEFAULT 'travel_japan',
+  daily_goal_xp INTEGER NOT NULL DEFAULT 25,
+  motivation TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS account_user_state (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  xp INTEGER NOT NULL DEFAULT 0,
+  streak INTEGER NOT NULL DEFAULT 0,
+  last_active_date TEXT
+);
+
+CREATE TABLE IF NOT EXISTS account_lesson_progress (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lesson_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'not_started',
+  best_accuracy REAL NOT NULL DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  xp_earned INTEGER NOT NULL DEFAULT 0,
+  completed_at TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, lesson_id)
+);
+
+CREATE TABLE IF NOT EXISTS account_vocab_state (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  vocab_key TEXT NOT NULL,
+  lesson_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'learning',
+  ease REAL NOT NULL DEFAULT 2.5,
+  interval_days REAL NOT NULL DEFAULT 0,
+  due_date TEXT NOT NULL,
+  reps INTEGER NOT NULL DEFAULT 0,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  last_reviewed TEXT,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  PRIMARY KEY (user_id, vocab_key)
+);
+
+CREATE TABLE IF NOT EXISTS account_quiz_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lesson_id TEXT NOT NULL,
+  correct INTEGER NOT NULL,
+  total INTEGER NOT NULL,
+  xp_earned INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS account_writing_practice (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  glyph TEXT NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  correct INTEGER NOT NULL DEFAULT 0,
+  last_practiced TEXT,
+  PRIMARY KEY (user_id, glyph)
+);
+
+CREATE TABLE IF NOT EXISTS account_dialogue_progress (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scene_id TEXT NOT NULL,
+  completions INTEGER NOT NULL DEFAULT 0,
+  best_xp INTEGER NOT NULL DEFAULT 0,
+  best_mistakes INTEGER,
+  last_played TEXT,
+  PRIMARY KEY (user_id, scene_id)
+);
+
+CREATE TABLE IF NOT EXISTS account_xp_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  amount INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS account_trip_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scenario TEXT NOT NULL,
+  duration_s INTEGER NOT NULL,
+  score INTEGER NOT NULL,
+  answered INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_account_vocab_due ON account_vocab_state(user_id, due_date);
+CREATE INDEX IF NOT EXISTS idx_account_attempts_created ON account_quiz_attempts(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_account_xp_created ON account_xp_events(user_id, created_at);
 `;
 
 // Minimal shared surface — every caller only uses prepare().run/get/all + exec.
@@ -124,6 +243,7 @@ function nodeBackend(): Db {
   const raw = new DatabaseSync(DB_PATH);
   raw.exec('PRAGMA journal_mode = WAL;');
   raw.exec('PRAGMA busy_timeout = 5000;');
+  raw.exec('PRAGMA foreign_keys = ON;');
   return raw;
 }
 
@@ -174,6 +294,8 @@ function libsqlBackend(): Db {
     // round-trips to Turso synchronously (slow + hard-fails offline)
     offline: true,
   });
+
+  raw.exec('PRAGMA foreign_keys = ON;');
 
   // Push local writes to Turso shortly after the last one lands.
   let dirty = false;

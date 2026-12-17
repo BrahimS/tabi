@@ -65,7 +65,7 @@ describe('todayStr / addDays', () => {
 
 describe('getWritingDeck', () => {
   it('buckets single chars by script and the rest as words', () => {
-    const deck = getWritingDeck();
+    const deck = getWritingDeck(1);
     const isHira = (s: string) => [...s].every((c) => c >= '぀' && c <= 'ゟ');
     const isKata = (s: string) => [...s].every((c) => c >= '゠' && c <= 'ヿ');
     for (const it of deck.hiragana) expect(isHira(it.glyph)).toBe(true);
@@ -74,7 +74,7 @@ describe('getWritingDeck', () => {
   });
 
   it('has no duplicate glyphs within a bucket', () => {
-    const deck = getWritingDeck();
+    const deck = getWritingDeck(1);
     for (const bucket of [deck.hiragana, deck.katakana, deck.words]) {
       const glyphs = bucket.map((i) => i.glyph);
       expect(new Set(glyphs).size).toBe(glyphs.length);
