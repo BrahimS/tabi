@@ -312,7 +312,7 @@ export function AvatarConversation() {
             </div>
 
             <div className="mx-auto mt-5">
-              <AoiAvatar mode={mode} variant="portrait" speech={lip} />
+              <AoiAvatar mode={mode} variant="portrait" scenario={scenario} speech={lip} />
             </div>
 
             <div className="mt-5 rounded-2xl border border-white/20 bg-white/12 p-4 backdrop-blur">

@@ -1,13 +1,13 @@
+'use client';
+
 import Image from 'next/image';
+import { useCallback, useState } from 'react';
+import type { TutorScenario } from '@/lib/avatar';
+import type { AvatarMode, AvatarVariant, AoiSpeechProgress } from '@/lib/avatar-ui';
 import { mouthShapeAt, type MouthShape } from '@/lib/lip-sync';
+import { AoiAvatar3D } from './AoiAvatar3D';
 
-export type AvatarMode = 'idle' | 'speaking' | 'listening' | 'thinking';
-export type AvatarVariant = 'circle' | 'portrait';
-
-export interface AoiSpeechProgress {
-  text: string;
-  charIndex: number;
-}
+export type { AvatarMode, AvatarVariant, AoiSpeechProgress };
 
 const MOUTH_GEOMETRY: Record<
   MouthShape,
@@ -115,7 +115,7 @@ function FaceExpression({ mode, mouthShape }: { mode: AvatarMode; mouthShape: Mo
   );
 }
 
-export function AoiAvatar({
+function AoiAvatar2D({
   mode,
   variant = 'circle',
   speech = null,
@@ -263,4 +263,32 @@ export function AoiAvatar({
       )}
     </div>
   );
+}
+
+export function AoiAvatar({
+  mode,
+  variant = 'circle',
+  speech = null,
+  scenario = 'free',
+}: {
+  mode: AvatarMode;
+  variant?: AvatarVariant;
+  speech?: AoiSpeechProgress | null;
+  scenario?: TutorScenario;
+}) {
+  const [fallback, setFallback] = useState(false);
+  const showFallback = useCallback(() => setFallback(true), []);
+
+  if (variant === 'portrait' && !fallback) {
+    return (
+      <AoiAvatar3D
+        mode={mode}
+        scenario={scenario}
+        speech={speech}
+        onUnavailable={showFallback}
+      />
+    );
+  }
+
+  return <AoiAvatar2D mode={mode} variant={variant} speech={speech} />;
 }
