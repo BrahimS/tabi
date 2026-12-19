@@ -1,27 +1,44 @@
 import Image from 'next/image';
 
 export type AvatarMode = 'idle' | 'speaking' | 'listening' | 'thinking';
+export type AvatarVariant = 'circle' | 'portrait';
 
-export function AoiAvatar({ mode }: { mode: AvatarMode }) {
+export function AoiAvatar({
+  mode,
+  variant = 'circle',
+}: {
+  mode: AvatarMode;
+  variant?: AvatarVariant;
+}) {
+  const portrait = variant === 'portrait';
   return (
-    <div className="relative h-44 w-44 shrink-0 sm:h-52 sm:w-52">
+    <div
+      className={`relative shrink-0 ${
+        portrait ? 'h-52 w-40 sm:h-80 sm:w-64' : 'h-44 w-44 sm:h-52 sm:w-52'
+      }`}
+    >
       <div
-        className={`absolute inset-1 overflow-hidden rounded-full bg-cream transition duration-300 ${
-          mode === 'speaking' ? 'aoi-speaking' : ''
-        }`}
+        className={`absolute overflow-hidden bg-cream transition duration-300 ${
+          portrait ? 'inset-0 rounded-[2rem] shadow-2xl shadow-vermilion/15' : 'inset-1 rounded-full'
+        } ${mode === 'speaking' ? 'aoi-speaking' : mode === 'idle' ? 'aoi-idle' : ''}`}
       >
         <Image
           src="/images/aoi.png"
-          alt="Aoi, your Japanese conversation partner"
+          alt="Aoi, your Japanese tutor"
           width={352}
           height={470}
           priority
           draggable={false}
           className="h-full w-full select-none object-cover"
-          style={{ objectPosition: 'center 22%' }}
+          style={{ objectPosition: portrait ? 'center top' : 'center 22%' }}
         />
         {mode === 'speaking' && (
-          <div aria-hidden className="absolute left-[42%] top-[65.5%] h-[11%] w-[16%]">
+          <div
+            aria-hidden
+            className={`absolute h-[11%] w-[16%] ${
+              portrait ? 'left-[42%] top-[56.5%]' : 'left-[42%] top-[65.5%]'
+            }`}
+          >
             <svg viewBox="0 0 100 70" className="h-full w-full overflow-visible">
               <ellipse cx="50" cy="35" rx="50" ry="35" fill="#fdbf99" />
               <ellipse className="aoi-mouth-inner" cx="50" cy="35" rx="28" ry="10" fill="#6d2630" />
@@ -54,17 +71,25 @@ export function AoiAvatar({ mode }: { mode: AvatarMode }) {
             </svg>
           </div>
         )}
+        <div
+          aria-hidden
+          className={`pointer-events-none absolute inset-0 bg-gradient-to-t ${
+            portrait ? 'from-vermilion/15 via-transparent to-transparent' : 'from-transparent'
+          }`}
+        />
       </div>
       <div
         aria-hidden
-        className={`pointer-events-none absolute inset-0 rounded-full border-4 transition ${
+        className={`pointer-events-none absolute inset-0 border-4 transition ${
+          portrait ? 'rounded-[2rem]' : 'rounded-full'
+        } ${
           mode === 'listening'
             ? 'animate-pulse border-vermilion/50'
             : mode === 'speaking'
               ? 'border-matcha/50'
               : mode === 'thinking'
                 ? 'border-gold/50'
-                : 'border-line'
+                : 'border-white/70'
         }`}
       />
       {mode === 'speaking' && (

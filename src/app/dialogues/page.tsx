@@ -11,9 +11,9 @@ export default async function DialoguesPage() {
   return (
     <div>
       <header className="mx-auto max-w-2xl">
-        <h1 className="text-3xl font-extrabold tracking-tight">Talk in Japanese</h1>
+        <h1 className="text-3xl font-extrabold tracking-tight">Practice with your Japanese tutor</h1>
         <p className="mt-1 text-sm text-ink-soft">
-          Practice aloud with Aoi, then use scripted scenes for the moments you&apos;ll actually face.
+          Speak freely with Aoi, get instant corrections, then rehearse scripted scenes for the moments you&apos;ll actually face.
         </p>
       </header>
       <div className="mt-8">
