@@ -35,6 +35,11 @@ interface ChatMessage {
   feedback?: TutorFeedback;
 }
 
+interface LipState {
+  text: string;
+  charIndex: number;
+}
+
 const ERROR_LABEL: Record<SpeechError, string> = {
   unsupported: 'Speech recognition needs Chrome or Edge.',
   denied: 'Microphone access is blocked. You can still type below.',
@@ -147,6 +152,7 @@ export function AvatarConversation() {
   const [tone, setTone] = useState<TutorTone>('balanced');
   const [scenario, setScenario] = useState<TutorScenario>('free');
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const [lip, setLip] = useState<LipState | null>(null);
   const nextId = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -171,8 +177,20 @@ export function AvatarConversation() {
 
   const speakLine = useCallback(async (line: AvatarLine) => {
     setLastAvatarLine(line);
+    setLip(null);
     setMode('speaking');
-    await speakJapaneseNaturally(line.kana);
+    await speakJapaneseNaturally(line.kana, 0.97, (text, charIndex) => {
+      if (charIndex < 0) {
+        setLip(null);
+        return;
+      }
+      setLip((current) =>
+        current?.text === text && current.charIndex === charIndex
+          ? current
+          : { text, charIndex },
+      );
+    });
+    setLip(null);
     setMode((m) => (m === 'speaking' ? 'idle' : m));
   }, []);
 
@@ -244,6 +262,7 @@ export function AvatarConversation() {
       timerRef.current = null;
     }
     stopSpeaking();
+    setLip(null);
     setMessages([{ id: 0, speaker: 'avatar', line: meta.opening }]);
     setSuggestions(meta.suggestions);
     setLastAvatarLine(meta.opening);
@@ -293,7 +312,7 @@ export function AvatarConversation() {
             </div>
 
             <div className="mx-auto mt-5">
-              <AoiAvatar mode={mode} variant="portrait" />
+              <AoiAvatar mode={mode} variant="portrait" scenario={scenario} speech={lip} />
             </div>
 
             <div className="mt-5 rounded-2xl border border-white/20 bg-white/12 p-4 backdrop-blur">

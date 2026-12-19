@@ -40,11 +40,14 @@ function preferredJapaneseVoice(synth: SpeechSynthesis): SpeechSynthesisVoice | 
   return best?.voice ?? null;
 }
 
+type BoundaryHandler = (charIndex: number) => void;
+
 function speakOnce(
   text: string,
   rate: number,
   onDone: (() => void) | undefined,
   retried: boolean,
+  onBoundary?: BoundaryHandler,
 ) {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
     onDone?.();
@@ -70,9 +73,33 @@ function speakOnce(
 
   let finished = false;
   let guard: ReturnType<typeof setTimeout> | null = null;
+  let fallbackTimer: ReturnType<typeof setInterval> | null = null;
+  let fallbackStartTimer: ReturnType<typeof setTimeout> | null = null;
+  let fallbackStarted = 0;
+  let fallbackMoraMs = 118 / Math.max(rate, 0.5);
+  let fallbackIndex = -1;
+  const stopFallback = () => {
+    if (fallbackTimer) clearInterval(fallbackTimer);
+    if (fallbackStartTimer) clearTimeout(fallbackStartTimer);
+    fallbackTimer = null;
+    fallbackStartTimer = null;
+  };
+  const startFallback = () => {
+    if (!onBoundary || fallbackTimer) return;
+    fallbackMoraMs = Math.max(70, 118 / Math.max(rate, 0.5));
+    fallbackStarted = Date.now();
+    fallbackTimer = setInterval(() => {
+      const next = Math.min(text.length - 1, Math.floor((Date.now() - fallbackStarted) / fallbackMoraMs));
+      if (next !== fallbackIndex) {
+        fallbackIndex = next;
+        onBoundary(next);
+      }
+    }, 45);
+  };
   const finish = () => {
     if (finished) return;
     finished = true;
+    stopFallback();
     intentionallyStopped.delete(u);
     if (guard) clearTimeout(guard);
     if (liveUtterance === u) liveUtterance = null;
@@ -80,6 +107,16 @@ function speakOnce(
   };
   guard = setTimeout(finish, Math.max(5000, text.length * 260 + 1500));
 
+  u.onstart = startFallback;
+  u.onboundary = (event) => {
+    if (event.charIndex < 0) return;
+    fallbackIndex = event.charIndex;
+    if (fallbackTimer) {
+      fallbackStarted = Date.now() - event.charIndex * fallbackMoraMs;
+    }
+    onBoundary?.(event.charIndex);
+  };
+  if (onBoundary) fallbackStartTimer = setTimeout(startFallback, 140);
   u.onend = finish;
   u.onerror = (e) => {
     // An intentional cancel is not a failure and must not restart speech.
@@ -92,8 +129,9 @@ function speakOnce(
       finished = true;
       if (guard) clearTimeout(guard);
       if (liveUtterance === u) liveUtterance = null;
+      stopFallback();
       if (retryTimer) clearTimeout(retryTimer);
-      retryTimer = setTimeout(() => speakOnce(text, rate, onDone, true), 250);
+      retryTimer = setTimeout(() => speakOnce(text, rate, onDone, true, onBoundary), 250);
       return;
     }
     finish();
@@ -107,8 +145,12 @@ export function speakJapanese(text: string, rate = 0.85) {
   speakOnce(text, rate, undefined, false);
 }
 
-export function speakJapaneseAsync(text: string, rate = 0.85): Promise<void> {
-  return new Promise((resolve) => speakOnce(text, rate, resolve, false));
+export function speakJapaneseAsync(
+  text: string,
+  rate = 0.85,
+  onBoundary?: BoundaryHandler,
+): Promise<void> {
+  return new Promise((resolve) => speakOnce(text, rate, resolve, false, onBoundary));
 }
 
 export function naturalSpeechChunks(text: string): string[] {
@@ -121,15 +163,26 @@ function pause(ms: number) {
   return new Promise<void>((resolve) => setTimeout(resolve, ms));
 }
 
+type SpeechProgressHandler = (text: string, charIndex: number) => void;
+
 /** Speak longer replies sentence-by-sentence, with short conversational pauses. */
-export async function speakJapaneseNaturally(text: string, rate = 0.97) {
+export async function speakJapaneseNaturally(
+  text: string,
+  rate = 0.97,
+  onBoundary?: SpeechProgressHandler,
+) {
   const chunks = naturalSpeechChunks(text);
   const generation = ++naturalSpeechGeneration;
   for (let index = 0; index < chunks.length; index += 1) {
     if (generation !== naturalSpeechGeneration) return;
-    await speakJapaneseAsync(chunks[index], rate);
+    await speakJapaneseAsync(chunks[index], rate, (charIndex) =>
+      onBoundary?.(chunks[index], charIndex),
+    );
     if (generation !== naturalSpeechGeneration) return;
-    if (index < chunks.length - 1) await pause(180);
+    if (index < chunks.length - 1) {
+      onBoundary?.(chunks[index], -1);
+      await pause(180);
+    }
   }
 }
 

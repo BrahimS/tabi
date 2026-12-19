@@ -41,57 +41,54 @@
   }
 }
 
-@keyframes aoi-idle {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50% { transform: translateY(-1px) scale(1.006); }
-}
-
-@keyframes aoi-speaking {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.018); }
-}
-
 @keyframes aoi-wave {
   0%, 100% { transform: scaleY(0.45); opacity: 0.7; }
   50% { transform: scaleY(1); opacity: 1; }
 }
 
 
-@keyframes aoi-mouth-inner {
-  0%, 100% { transform: scaleY(0.18); opacity: 0.45; }
-  42% { transform: scaleY(1); opacity: 1; }
-  68% { transform: scaleY(0.58); opacity: 0.9; }
-}
-
-@keyframes aoi-lower-lip {
-  0%, 100% { transform: translateY(0) scaleY(0.9); }
-  42% { transform: translateY(5px) scaleY(1.08); }
-  68% { transform: translateY(2px) scaleY(1); }
-}
-
-.aoi-mouth-inner,
-.aoi-lower-lip {
-  transform-box: fill-box;
-  transform-origin: center 30%;
-}
-
-.aoi-mouth-inner {
-  animation: aoi-mouth-inner 0.34s ease-in-out infinite;
-}
-
-.aoi-lower-lip {
-  animation: aoi-lower-lip 0.34s ease-in-out infinite;
-}
-
-.aoi-speaking {
-  animation: aoi-speaking 0.85s ease-in-out infinite;
-}
-
 .aoi-wave {
   animation: aoi-wave 0.65s ease-in-out infinite;
   transform-origin: center;
 }
 
-.aoi-idle {
-  animation: aoi-idle 3.8s ease-in-out infinite;
+@keyframes aoi-blink {
+  0%, 91%, 100% { transform: scaleY(0); }
+  93%, 95% { transform: scaleY(1); }
+}
+
+.aoi-brow,
+.aoi-eyelid,
+.aoi-mouth-shape {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.aoi-brow {
+  transition: transform 320ms ease;
+}
+
+.aoi-mouth-shape {
+  transition: transform 70ms ease-out;
+}
+
+.aoi-eyelid {
+  transform: scaleY(0);
+  transform-origin: center top;
+  animation: aoi-blink 5.4s ease-in-out infinite;
+}
+
+.aoi-eyelid-right {
+  animation-delay: 35ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aoi-eyelid {
+    animation: none;
+    transform: scaleY(0);
+  }
+
+  .aoi-wave {
+    animation: none;
+  }
 }
