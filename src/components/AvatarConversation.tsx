@@ -16,6 +16,7 @@ import {
 } from '@/lib/speech';
 import { primeSpeech, speakJapaneseNaturally, stopSpeaking } from '@/lib/speak';
 import { AoiAvatar, type AvatarMode } from './AoiAvatar';
+import { KanaKeyboard } from './KanaKeyboard';
 import {
   IconArrowRight,
   IconBook,
@@ -145,8 +146,10 @@ export function AvatarConversation() {
   const [turnCount, setTurnCount] = useState(0);
   const [tone, setTone] = useState<TutorTone>('balanced');
   const [scenario, setScenario] = useState<TutorScenario>('free');
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
   const nextId = useRef(1);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const timerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -422,9 +425,23 @@ export function AvatarConversation() {
             )}
           </div>
 
-          <div className="border-t border-line bg-white/90 p-4">
-            <div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-ink-soft">
-              <IconBook width={14} height={14} /> Helpful suggestions
+          <div className="relative border-t border-line bg-white/90 p-4">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-ink-soft">
+                <IconBook width={14} height={14} /> Helpful suggestions
+              </div>
+              <button
+                type="button"
+                onClick={() => setKeyboardOpen((open) => !open)}
+                aria-expanded={keyboardOpen}
+                className={`rounded-full border px-3 py-1.5 text-xs font-extrabold transition ${
+                  keyboardOpen
+                    ? 'border-vermilion bg-vermilion text-white'
+                    : 'border-line bg-white text-ink-soft hover:border-vermilion/50 hover:text-vermilion'
+                }`}
+              >
+                <span lang="ja" className="mr-1">あ</span> Keyboard
+              </button>
             </div>
             <div className="mb-3 flex flex-wrap gap-2">
               {suggestions.map((s) => (
@@ -444,15 +461,30 @@ export function AvatarConversation() {
               ))}
             </div>
 
+            {keyboardOpen && (
+              <KanaKeyboard
+                value={input}
+                inputRef={inputRef}
+                onChange={setInput}
+                onClose={() => setKeyboardOpen(false)}
+                disabled={busy}
+              />
+            )}
+
             <form onSubmit={submit} className="flex flex-col gap-2 sm:flex-row">
               <input
+                ref={inputRef}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Type Japanese or romaji…"
+                inputMode={keyboardOpen ? 'none' : 'text'}
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
                 className="min-w-0 flex-1 rounded-xl border border-line bg-white px-4 py-3 text-sm outline-none transition focus:border-vermilion/60"
                 disabled={busy}
               />
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button type="submit" className="btn-primary px-4" disabled={busy || !input.trim()}>
                   Send <IconArrowRight width={15} height={15} />
                 </button>
