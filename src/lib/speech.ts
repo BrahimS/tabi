@@ -60,8 +60,14 @@ export function speechRecognitionSupported(): boolean {
   return getCtor() !== null;
 }
 
-/** Listen for one Japanese utterance; resolves on final result, rejects on error/timeout. */
-export function listenJapanese(timeoutMs = 8000): Promise<SpeechResult> {
+/**
+ * Listen for one Japanese utterance; resolves on final result, rejects on
+ * error/timeout. Uses continuous mode + interim results: single-syllable kana
+ * (あ, か…) frequently ends listening before a final result lands, so the best
+ * interim hypothesis is kept as a fallback instead of giving up with
+ * 'no-speech'.
+ */
+export function listenJapanese(timeoutMs = 12000): Promise<SpeechResult> {
   return new Promise((resolve, reject) => {
     const Ctor = getCtor();
     if (!Ctor) {
@@ -70,49 +76,87 @@ export function listenJapanese(timeoutMs = 8000): Promise<SpeechResult> {
     }
     const rec = new Ctor();
     rec.lang = 'ja-JP';
-    rec.interimResults = false;
+    rec.interimResults = true;
     rec.maxAlternatives = 3;
-    rec.continuous = false;
+    rec.continuous = true;
 
     let settled = false;
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        rec.abort();
-        reject('no-speech' as SpeechError);
-      }
-    }, timeoutMs);
+    let interim: SRAlternative | null = null;
+    let flushing = false;
 
-    const finish = (fn: () => void) => {
+    const settle = (fn: () => void) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(flushTimer.current);
       fn();
     };
 
+    const resolveInterimOrFail = () => {
+      if (interim) {
+        resolve({ transcript: interim!.transcript, confidence: interim!.confidence });
+      } else {
+        reject('no-speech' as SpeechError);
+      }
+    };
+
+    const flushTimer = { current: 0 as unknown as ReturnType<typeof setTimeout> };
+    // stop() lets the engine flush a pending final result; give it a short
+    // grace period, then fall back to the best interim guess or no-speech.
+    const timer = setTimeout(() => {
+      if (settled || flushing) return;
+      flushing = true;
+      try {
+        rec.stop();
+      } catch {
+        settle(resolveInterimOrFail);
+      }
+      flushTimer.current = setTimeout(() => {
+        settle(() => {
+          try {
+            rec.abort();
+          } catch {
+            /* already stopped */
+          }
+          resolveInterimOrFail();
+        });
+      }, 1500);
+    }, timeoutMs);
+
     rec.onresult = (e) => {
-      // Take the highest-confidence alternative across final results.
+      // Track the highest-confidence alternative across final and interim
+      // results; results are cumulative in continuous mode.
       let best: SRAlternative | null = null;
+      let interimBest: SRAlternative | null = null;
       for (let i = 0; i < e.results.length; i++) {
         const r = e.results[i];
-        if (!r.isFinal) continue;
         for (let j = 0; j < r.length; j++) {
           const alt = r[j];
-          if (!best || alt.confidence > best.confidence) best = alt;
+          if (r.isFinal) {
+            if (!best || alt.confidence > best.confidence) best = alt;
+          } else if (!interimBest || alt.confidence > interimBest.confidence) {
+            interimBest = alt;
+          }
         }
       }
+      if (interimBest) interim = interimBest;
       if (best) {
-        finish(() => {
-          rec.stop();
+        settle(() => {
+          try {
+            rec.stop();
+          } catch {
+            /* already stopped */
+          }
           resolve({ transcript: best!.transcript, confidence: best!.confidence });
         });
       }
     };
     rec.onerror = (e) => {
-      finish(() => {
+      settle(() => {
         const map: Record<string, SpeechError> = {
           'not-allowed': 'denied',
           'service-not-allowed': 'denied',
+          'audio-capture': 'denied',
           'no-speech': 'no-speech',
           network: 'network',
           aborted: 'aborted',
@@ -121,14 +165,14 @@ export function listenJapanese(timeoutMs = 8000): Promise<SpeechResult> {
       });
     };
     rec.onend = () => {
-      // Ended without a final result.
-      finish(() => reject('no-speech' as SpeechError));
+      // Ended without a final result — fall back to the best interim guess.
+      settle(resolveInterimOrFail);
     };
 
     try {
       rec.start();
     } catch {
-      finish(() => reject('error' as SpeechError));
+      settle(() => reject('error' as SpeechError));
     }
   });
 }
@@ -286,17 +330,19 @@ function scoreVariant(
   heard: string,
   candidates: Set<string>,
 ): { verdict: SayVerdict; expected: string } {
+  const heardPlain = heard.replace(/ー/g, '');
   let bestExpected = '';
   let bestDist = Infinity;
   let matched = false;
   for (const c of candidates) {
-    if (heard === c) return { verdict: 'exact', expected: c };
-    if (heard && c && (heard.includes(c) || c.includes(heard))) {
-      const shorter = Math.min(heard.length, c.length);
-      const longer = Math.max(heard.length, c.length);
+    const cPlain = c.replace(/ー/g, '');
+    if (heard === c || heardPlain === cPlain) return { verdict: 'exact', expected: c };
+    if (heardPlain && cPlain && (heardPlain.includes(cPlain) || cPlain.includes(heardPlain))) {
+      const shorter = Math.min(heardPlain.length, cPlain.length);
+      const longer = Math.max(heardPlain.length, cPlain.length);
       if (shorter / longer >= 0.6) matched = true;
     }
-    const d = editDistance(heard, c);
+    const d = Math.min(editDistance(heard, c), editDistance(heardPlain, cPlain));
     if (d < bestDist) {
       bestDist = d;
       bestExpected = c;

@@ -66,4 +66,9 @@ describe('scoreSpeech', () => {
     const withAlt = { kana: 'おはよう', romaji: 'ohayou', alt: ['ohayo'] };
     expect(scoreSpeech('おはよ', withAlt).verdict).toBe('exact');
   });
+  it('single kana with trailing long-vowel mark still matches', () => {
+    const a = { kana: 'あ', romaji: 'a' };
+    expect(scoreSpeech('あー', a).verdict).toBe('exact');
+    expect(scoreSpeech('アー', a).verdict).toBe('exact');
+  });
 });
